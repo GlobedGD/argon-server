@@ -1,9 +1,11 @@
 use std::time::Duration;
 
 use sea_orm::{
-    ConnectOptions,
+    ConnectOptions, DatabaseConnection, DatabaseTransaction, SqliteTransactionMode, TransactionOptions,
+    TransactionTrait,
     sqlx::sqlite::{SqliteJournalMode, SqliteSynchronous},
 };
+use tracing::error;
 
 use crate::{
     config::AppConfig,
@@ -18,6 +20,7 @@ pub mod entity;
 pub mod repository;
 
 pub struct Database {
+    pub conn: DatabaseConnection,
     pub user_repository: UserRepository,
     pub discord_user_repository: DiscordUserRepository,
     pub dev_account_repository: DevAccountRepository,
@@ -45,12 +48,44 @@ impl Database {
         Migrator::up(&db, None).await?;
 
         Ok(Self {
-            user_repository: UserRepository::new(db.clone()),
-            discord_user_repository: DiscordUserRepository::new(db.clone()),
-            dev_account_repository: DevAccountRepository::new(db.clone()),
-            dev_api_key_repository: DevApiKeyRepository::new(db.clone()),
-            dev_session_repository: DevSessionRepository::new(db.clone()),
-            user_session_repository: UserSessionRepository::new(db.clone()),
+            conn: db.clone(),
+            user_repository: UserRepository,
+            discord_user_repository: DiscordUserRepository,
+            dev_account_repository: DevAccountRepository,
+            dev_api_key_repository: DevApiKeyRepository,
+            dev_session_repository: DevSessionRepository,
+            user_session_repository: UserSessionRepository,
         })
+    }
+
+    /// Runs `f` in a write transaction, committing on `Ok` and rolling back on `Err`.
+    pub async fn transaction<T, E, F>(&self, f: F) -> std::result::Result<T, E>
+    where
+        F: for<'c> AsyncFnOnce(&'c DatabaseTransaction) -> std::result::Result<T, E> + Send,
+        E: From<sea_orm::DbErr> + Send,
+        T: Send,
+    {
+        let tx = self
+            .conn
+            .begin_with_options(TransactionOptions {
+                sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+                ..Default::default()
+            })
+            .await?;
+
+        match f(&tx).await {
+            Ok(v) => {
+                tx.commit().await?;
+                Ok(v)
+            }
+
+            Err(e) => {
+                if let Err(rollback_err) = tx.rollback().await {
+                    error!("Failed to rollback transaction: {rollback_err}");
+                }
+
+                Err(e)
+            }
+        }
     }
 }

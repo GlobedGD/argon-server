@@ -36,6 +36,7 @@ pub struct UserManager {
     discord_client: Option<Arc<DiscordClient>>,
     token_issuer: TokenIssuer,
     session_repo: UserSessionRepository,
+    db: Arc<Database>,
 
     web_access_codes: DashMap<String, WebAccessCodeData>,
 }
@@ -72,16 +73,17 @@ type Result<T> = std::result::Result<T, UserManagerError>;
 
 impl UserManager {
     pub fn new(
-        database: &Database,
+        database: Arc<Database>,
         discord_client: Option<Arc<DiscordClient>>,
         token_issuer: TokenIssuer,
     ) -> Self {
         Self {
-            user_repository: database.user_repository.clone(),
-            discord_user_repository: database.discord_user_repository.clone(),
+            user_repository: database.user_repository,
+            discord_user_repository: database.discord_user_repository,
             discord_client,
             token_issuer,
-            session_repo: database.user_session_repository.clone(),
+            session_repo: database.user_session_repository,
+            db: database,
             web_access_codes: DashMap::new(),
         }
     }
@@ -100,7 +102,7 @@ impl UserManager {
         }
 
         // cleanup sessions
-        let _ = self.session_repo.delete_expired(chrono::Utc::now().naive_utc()).await;
+        let _ = self.session_repo.delete_expired(&self.db.conn, chrono::Utc::now().naive_utc()).await;
 
         // cleanup access codes
         let now = Instant::now();
@@ -117,7 +119,7 @@ impl UserManager {
 
     pub async fn generate_new_token_pair(&self, account_data: &GDAccountData) -> Result<RefreshedTokenPair> {
         let account_id = account_data.account_id;
-        let user = self.user_repository.get_user(account_id).await?;
+        let user = self.user_repository.get_user(&self.db.conn, account_id).await?;
 
         match user {
             Some(user) => {
@@ -186,7 +188,7 @@ impl UserManager {
             model.username = Set(Some(account_data.username.clone()));
         }
 
-        Ok(self.user_repository.update(model).await?)
+        Ok(self.user_repository.update(&self.db.conn, model).await?)
     }
 
     fn generate_new_tokens(
@@ -233,7 +235,7 @@ impl UserManager {
 
         // check the epoch if this is a refresh token
         if claims.has_scope(Scope::Refresh)
-            && let Some(user) = self.user_repository.get_user(claims.account_id()).await?
+            && let Some(user) = self.user_repository.get_user(&self.db.conn, claims.account_id()).await?
             && user.advanced_auth
             && user.token_epoch as u64 != claims.epoch()
         {
@@ -241,7 +243,7 @@ impl UserManager {
         }
         // check if it's a legacy token
         else if claims.has_scope(Scope::Legacy) {
-            let user = self.user_repository.get_user(claims.account_id()).await?;
+            let user = self.user_repository.get_user(&self.db.conn, claims.account_id()).await?;
             if user.is_some_and(|u| u.advanced_auth) {
                 // we cannot grant this token access, legacy tokens are unsafe when advanced auth is enabled
                 return Err(TokenValidationError::LegacyTokenNotAllowed);
@@ -254,7 +256,7 @@ impl UserManager {
     /// Gets a user from the database or creates one lazily. Does not insert into database eagerly.
     /// If the user existed in the database, this does however eagerly update the username & user ID in the database if they are not present or oudated.
     pub async fn get_or_create_user(&self, account_data: &GDAccountData) -> Result<User> {
-        let model = self.user_repository.get_user(account_data.account_id).await?;
+        let model = self.user_repository.get_user(&self.db.conn, account_data.account_id).await?;
 
         match model {
             Some(mut model) => {
@@ -265,7 +267,7 @@ impl UserManager {
                     let mut active = model.into_active_model();
                     active.username = Set(Some(account_data.username.clone()));
                     active.gd_user_id = Set(Some(account_data.user_id as i64));
-                    model = self.user_repository.update(active).await?;
+                    model = self.user_repository.update(&self.db.conn, active).await?;
                 }
 
                 Ok(model.into())
@@ -275,15 +277,8 @@ impl UserManager {
         }
     }
 
-    /// Performs an upsert, updating the existing user or creating a new one.
-    pub async fn update_user(&self, user: User) -> Result<()> {
-        let model: user::Model = user.into();
-        self.user_repository.upsert_all(model.into_active_model()).await?;
-        Ok(())
-    }
-
     pub async fn enable_advanced_auth(&self, account_id: i32) -> Result<()> {
-        self.user_repository.update_advanced_auth(account_id, true).await?;
+        self.user_repository.update_advanced_auth(&self.db.conn, account_id, true).await?;
         self.reset_tokens_and_sessions_for(account_id).await?;
 
         Ok(())
@@ -291,7 +286,7 @@ impl UserManager {
 
     /// Rotates the refresh token epoch and deletes all web sessions for the given user. Fails if advanced auth is not enabled for them.
     pub async fn reset_tokens_and_sessions_for(&self, account_id: i32) -> Result<()> {
-        let Some(user) = self.user_repository.get_user(account_id).await? else {
+        let Some(user) = self.user_repository.get_user(&self.db.conn, account_id).await? else {
             return Err(UserManagerError::UserNotFound);
         };
 
@@ -300,23 +295,23 @@ impl UserManager {
         }
 
         self.increment_epoch_and_update(user, None).await?;
-        self.session_repo.delete_all_for_account(account_id).await?;
+        self.session_repo.delete_all_for_account(&self.db.conn, account_id).await?;
 
         Ok(())
     }
 
     pub async fn find_user(&self, query: &str) -> Result<Option<User>> {
         if let Ok(id) = query.parse::<i32>()
-            && let Some(user) = self.user_repository.get_user(id).await?
+            && let Some(user) = self.user_repository.get_user(&self.db.conn, id).await?
         {
             return Ok(Some(user.into()));
         }
 
-        if let Some(user) = self.user_repository.get_user_by_name_exact(query).await? {
+        if let Some(user) = self.user_repository.get_user_by_name_exact(&self.db.conn, query).await? {
             return Ok(Some(user.into()));
         }
 
-        if let Some(user) = self.user_repository.get_user_by_name_match(query).await? {
+        if let Some(user) = self.user_repository.get_user_by_name_match(&self.db.conn, query).await? {
             return Ok(Some(user.into()));
         }
 
@@ -328,7 +323,7 @@ impl UserManager {
             return Ok(None);
         }
 
-        let Some(user) = self.user_repository.get_user_by_discord_id(discord_id).await? else {
+        let Some(user) = self.user_repository.get_user_by_discord_id(&self.db.conn, discord_id).await? else {
             return Ok(None);
         };
 
@@ -336,7 +331,7 @@ impl UserManager {
     }
 
     pub async fn get_user(&self, account_id: i32) -> Result<Option<User>> {
-        let user = self.user_repository.get_user(account_id).await?;
+        let user = self.user_repository.get_user(&self.db.conn, account_id).await?;
         Ok(user.map(Into::into))
     }
 
@@ -354,7 +349,8 @@ impl UserManager {
             return Ok(None);
         }
 
-        let Some(discord_user) = self.discord_user_repository.get_user(discord_id).await? else {
+        let Some(discord_user) = self.discord_user_repository.get_user(&self.db.conn, discord_id).await?
+        else {
             return Ok(None);
         };
 
@@ -367,7 +363,7 @@ impl UserManager {
             return Ok(Vec::new());
         }
 
-        let users = self.discord_user_repository.get_all().await?;
+        let users = self.discord_user_repository.get_all(&self.db.conn).await?;
         Ok(users.into_iter().map(|u| (u.user_id as i32, u.into())).collect())
     }
 
@@ -376,65 +372,88 @@ impl UserManager {
             return Ok(None);
         }
 
-        let model = self.discord_user_repository.get_by_user_id(account_id).await?;
+        let model = self.discord_user_repository.get_by_user_id(&self.db.conn, account_id).await?;
         Ok(model.map(Into::into))
     }
 
     /// Unlinks a user, returns whether the user was actually linked
     pub async fn unlink_discord_user(&self, account_id: i32) -> Result<bool> {
-        let Some(user) = self.user_repository.get_user(account_id).await? else {
-            return Ok(false);
-        };
+        self.db
+            .transaction(async |tx| -> Result<bool> {
+                let Some(user) = self.user_repository.get_user(tx, account_id).await? else {
+                    return Ok(false);
+                };
 
-        let Some(discord_id) = user.discord_id else {
-            return Ok(false);
-        };
+                let had_discord = self.discord_user_repository.delete_by_user_id(tx, account_id).await?;
+                if user.discord_id.is_none() && !had_discord {
+                    return Ok(false);
+                }
 
-        let mut model = user.into_active_model();
-        model.discord_id = Set(None);
-        self.user_repository.update(model).await?;
-        self.discord_user_repository.delete(discord_id).await?;
+                let mut model = user.into_active_model();
+                model.discord_id = Set(None);
+                self.user_repository.update(tx, model).await?;
 
-        Ok(true)
+                Ok(true)
+            })
+            .await
     }
 
     pub async fn link_discord_account(&self, account_id: i32, data: DiscordUserData) -> ApiResult<()> {
         let discord_id = data.id as i64;
-        let mut user = match self.user_repository.get_user(account_id).await? {
-            Some(user) => user.into_active_model(),
-            None => user::ActiveModel {
-                id: Set(account_id as i64),
-                ..Default::default()
-            },
-        };
 
-        if user.discord_id.is_set_and(|v| v.is_some()) {
-            return Err(ApiError::Discord(DiscordError::DiscordAlreadyLinked));
-        }
+        self.db
+            .transaction(async |tx| {
+                let mut user = match self.user_repository.get_user(tx, account_id).await? {
+                    Some(user) => user.into_active_model(),
+                    None => user::ActiveModel {
+                        id: Set(account_id as i64),
+                        ..Default::default()
+                    },
+                };
 
-        if self.discord_user_repository.get_user(discord_id).await?.is_some() {
-            return Err(ApiError::Discord(DiscordError::DiscordLinkedToAnotherAccount));
-        }
+                match user.discord_id.take().flatten() {
+                    Some(id) if id != discord_id => {
+                        // user is already linked to a different discord account
+                        return Err(ApiError::Discord(DiscordError::DiscordAlreadyLinked));
+                    }
 
-        user.discord_id = Set(Some(discord_id));
-        self.user_repository.upsert(user, [user::Column::DiscordId]).await?;
+                    _ => {
+                        // not linked or linked to same account, fall through
+                    }
+                }
 
-        let duser = discord_user::ActiveModel {
-            discord_id: Set(discord_id),
-            avatar_url: Set(data.avatar_url),
-            user_id: Set(account_id as i64),
-            username: Set(data.username),
-            last_sync_time: Set(Utc::now().naive_utc()),
-        };
-        self.discord_user_repository.save(duser).await?;
+                // reject if this discord is linked to someone else, if it's linked to us just continue with upsert
+                if self
+                    .discord_user_repository
+                    .get_user(tx, discord_id)
+                    .await?
+                    .is_some_and(|u| u.user_id != account_id as i64)
+                {
+                    return Err(ApiError::Discord(DiscordError::DiscordLinkedToAnotherAccount));
+                }
 
-        Ok(())
+                user.discord_id = Set(Some(discord_id));
+
+                self.user_repository.upsert(tx, user, [user::Column::DiscordId]).await?;
+
+                let duser = discord_user::ActiveModel {
+                    discord_id: Set(discord_id),
+                    avatar_url: Set(data.avatar_url),
+                    user_id: Set(account_id as i64),
+                    username: Set(data.username),
+                    last_sync_time: Set(Utc::now().naive_utc()),
+                };
+                self.discord_user_repository.upsert(tx, duser).await?;
+
+                Ok(())
+            })
+            .await
     }
 
     /// Refreshes fields such as username and avatar URL in the given discord user
     pub async fn sync_discord_account(&self, account_id: i32, data: DiscordUserData) -> ApiResult<()> {
-        if !self.discord_user_repository.sync_details(account_id, data).await? {
-            return Err(ApiError::Discord(DiscordError::DiscordLinkedToAnotherAccount));
+        if !self.discord_user_repository.sync_details(&self.db.conn, account_id, data).await? {
+            return Err(ApiError::Discord(DiscordError::DiscordNotLinked));
         }
 
         Ok(())

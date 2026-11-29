@@ -41,8 +41,8 @@ impl AppState {
         } else {
             None
         };
-        let user_manager = Arc::new(UserManager::new(&database, discord_client.clone(), token_issuer));
-        let developer_manager = Arc::new(DeveloperManager::new(&database, config).await);
+        let user_manager = Arc::new(UserManager::new(database.clone(), discord_client.clone(), token_issuer));
+        let developer_manager = Arc::new(DeveloperManager::new(database.clone(), config).await);
         let trusted_proxies = Arc::from(config.http.trusted_proxies.clone());
         let csrf = Arc::new(CsrfCookieManager::new(Duration::from_hours(1)));
 

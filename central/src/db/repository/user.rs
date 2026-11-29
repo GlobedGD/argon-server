@@ -7,64 +7,68 @@ use crate::{
 };
 use axum::extract::FromRef;
 use migration::{Expr, OnConflict};
-use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, Iterable, QueryFilter};
+use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 
-#[derive(Clone)]
-pub struct UserRepository {
-    db: DatabaseConnection,
-}
+#[derive(Copy, Clone)]
+pub struct UserRepository;
 
 impl UserRepository {
-    pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+    pub async fn get_user(&self, db: &impl ConnectionTrait, account_id: i32) -> Result<Option<user::Model>> {
+        User::find_by_id(account_id as i64).one(db).await
     }
 
-    pub async fn get_user(&self, account_id: i32) -> Result<Option<user::Model>> {
-        User::find_by_id(account_id as i64).one(&self.db).await
+    pub async fn get_user_by_discord_id(
+        &self,
+        db: &impl ConnectionTrait,
+        discord_id: i64,
+    ) -> Result<Option<user::Model>> {
+        User::find().filter(user::Column::DiscordId.eq(discord_id)).one(db).await
     }
 
-    pub async fn get_user_by_discord_id(&self, discord_id: i64) -> Result<Option<user::Model>> {
-        User::find().filter(user::Column::DiscordId.eq(discord_id)).one(&self.db).await
+    pub async fn get_user_by_name_exact(
+        &self,
+        db: &impl ConnectionTrait,
+        username: &str,
+    ) -> Result<Option<user::Model>> {
+        User::find().filter(user::Column::Username.eq(username)).one(db).await
     }
 
-    pub async fn get_user_by_name_exact(&self, username: &str) -> Result<Option<user::Model>> {
-        User::find().filter(user::Column::Username.eq(username)).one(&self.db).await
+    pub async fn get_user_by_name_match(
+        &self,
+        db: &impl ConnectionTrait,
+        username: &str,
+    ) -> Result<Option<user::Model>> {
+        User::find().filter(user::Column::Username.contains(username)).one(db).await
     }
 
-    pub async fn get_user_by_name_match(&self, username: &str) -> Result<Option<user::Model>> {
-        User::find().filter(user::Column::Username.contains(username)).one(&self.db).await
-    }
-
-    pub async fn update(&self, user: user::ActiveModel) -> Result<user::Model> {
-        user.update(&self.db).await
-    }
-
-    pub async fn save(&self, user: user::ActiveModel) -> Result<user::Model> {
-        user.insert(&self.db).await
+    pub async fn update(&self, db: &impl ConnectionTrait, user: user::ActiveModel) -> Result<user::Model> {
+        user.update(db).await
     }
 
     pub async fn upsert(
         &self,
+        db: &impl ConnectionTrait,
         user: user::ActiveModel,
         update_columns: impl IntoIterator<Item = user::Column>,
     ) -> Result<user::Model> {
         let res = User::insert(user)
             .on_conflict(OnConflict::column(user::Column::Id).update_columns(update_columns).to_owned())
-            .exec_with_returning(&self.db)
+            .exec_with_returning(db)
             .await?;
 
         Ok(res)
     }
 
-    pub async fn upsert_all(&self, user: user::ActiveModel) -> Result<user::Model> {
-        self.upsert(user, user::Column::iter().collect::<Vec<_>>()).await
-    }
-
-    pub async fn update_advanced_auth(&self, account_id: i32, advanced_auth: bool) -> Result<user::Model> {
+    pub async fn update_advanced_auth(
+        &self,
+        db: &impl ConnectionTrait,
+        account_id: i32,
+        advanced_auth: bool,
+    ) -> Result<user::Model> {
         let mut results = User::update_many()
             .col_expr(user::Column::AdvancedAuth, Expr::value(advanced_auth))
             .filter(user::Column::Id.eq(account_id as i64))
-            .exec_with_returning(&self.db)
+            .exec_with_returning(db)
             .await?;
 
         if let Some(model) = results.pop() {
@@ -77,6 +81,6 @@ impl UserRepository {
 
 impl FromRef<AppState> for UserRepository {
     fn from_ref(input: &AppState) -> Self {
-        input.database.user_repository.clone()
+        input.database.user_repository
     }
 }

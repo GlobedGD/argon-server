@@ -1,4 +1,4 @@
-use std::{fmt::Display, marker::ConstParamTy, net::IpAddr, num::NonZeroU32, time::Duration};
+use std::{fmt::Display, marker::ConstParamTy, net::IpAddr, num::NonZeroU32, sync::Arc, time::Duration};
 
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use constant_time_eq::constant_time_eq;
@@ -28,6 +28,7 @@ pub struct DeveloperManager {
     account_repo: DevAccountRepository,
     api_key_repo: DevApiKeyRepository,
     session_repo: DevSessionRepository,
+    db: Arc<Database>,
     limiter: DevRateLimiter,
     ip_limiter_token_interval: Duration,
     ip_max_burst: NonZeroU32,
@@ -105,16 +106,22 @@ impl ApiKeyClaims {
 }
 
 impl DeveloperManager {
-    pub async fn new(database: &Database, config: &AppConfig) -> Self {
+    pub async fn new(database: Arc<Database>, config: &AppConfig) -> Self {
         let api_keys = DashMap::new();
-        for model in database.dev_api_key_repository.get_all().await.expect("failed to fetch all API keys") {
+        for model in database
+            .dev_api_key_repository
+            .get_all(&database.conn)
+            .await
+            .expect("failed to fetch all API keys")
+        {
             api_keys.insert(model.id, model);
         }
 
         Self {
-            account_repo: database.dev_account_repository.clone(),
-            api_key_repo: database.dev_api_key_repository.clone(),
-            session_repo: database.dev_session_repository.clone(),
+            account_repo: database.dev_account_repository,
+            api_key_repo: database.dev_api_key_repository,
+            session_repo: database.dev_session_repository,
+            db: database,
             limiter: DevRateLimiter::new(),
             ip_limiter_token_interval: config
                 .developers
@@ -131,7 +138,7 @@ impl DeveloperManager {
         self.limiter.run_cleanup();
 
         // cleanup sessions
-        let _ = self.session_repo.delete_expired(chrono::Utc::now().naive_utc()).await;
+        let _ = self.session_repo.delete_expired(&self.db.conn, chrono::Utc::now().naive_utc()).await;
     }
 
     pub async fn validate_api_key(&self, key: &str) -> Result<ApiKeyClaims, ApiKeyError> {
@@ -204,7 +211,11 @@ impl DeveloperManager {
 
     /// Handles a login and returns the developer struct if credentials are good
     pub async fn handle_login(&self, username: &str, password: &str) -> Result<Developer, LoginError> {
-        let dev = self.account_repo.get_by_username(username).await?.ok_or(LoginError::InvalidCredentials)?;
+        let dev = self
+            .account_repo
+            .get_by_username(&self.db.conn, username)
+            .await?
+            .ok_or(LoginError::InvalidCredentials)?;
 
         if !Self::verify_password_async(password, &dev.password_hash).await {
             return Err(LoginError::InvalidCredentials);
@@ -219,7 +230,8 @@ impl DeveloperManager {
         old_password: &str,
         new_password: &str,
     ) -> Result<(), DevError> {
-        let dev = self.account_repo.get_account(id).await?.ok_or(LoginError::InvalidCredentials)?;
+        let dev =
+            self.account_repo.get_account(&self.db.conn, id).await?.ok_or(LoginError::InvalidCredentials)?;
         if !Self::verify_password_async(old_password, &dev.password_hash).await {
             Err(LoginError::InvalidCredentials)?;
         }
@@ -260,7 +272,7 @@ impl DeveloperManager {
     }
 
     pub async fn get_developer(&self, id: i64) -> Result<Option<Developer>, sea_orm::DbErr> {
-        let developer = self.account_repo.get_account(id).await?;
+        let developer = self.account_repo.get_account(&self.db.conn, id).await?;
         Ok(developer.map(|d| d.into()))
     }
 
@@ -273,7 +285,7 @@ impl DeveloperManager {
             return Err(DevError::UsernameInvalidChars);
         }
 
-        if self.account_repo.get_by_username(username).await?.is_some() {
+        if self.account_repo.get_by_username(&self.db.conn, username).await?.is_some() {
             return Err(DevError::UsernameTaken);
         }
 
@@ -287,7 +299,7 @@ impl DeveloperManager {
             ..Default::default()
         };
 
-        let dev = self.account_repo.save(model).await?;
+        let dev = self.account_repo.save(&self.db.conn, model).await?;
         Ok(dev.into())
     }
 
@@ -301,20 +313,20 @@ impl DeveloperManager {
             is_admin: Set(true),
             ..Default::default()
         };
-        let dev = self.account_repo.save(model).await?;
+        let dev = self.account_repo.save(&self.db.conn, model).await?;
         Ok(dev.into())
     }
 
     pub async fn delete_developer(&self, id: i64) -> Result<(), DevError> {
-        self.api_key_repo.delete_by_developer_id(id).await?;
+        self.api_key_repo.delete_by_developer_id(&self.db.conn, id).await?;
         self.api_keys.retain(|_, v| v.owner != id);
 
-        if !self.account_repo.delete(id).await? {
+        if !self.account_repo.delete(&self.db.conn, id).await? {
             return Err(DevError::NotFound);
         }
 
         // invalidate all sessions for this user
-        self.session_repo.delete_all_for_account(id).await?;
+        self.session_repo.delete_all_for_account(&self.db.conn, id).await?;
 
         Ok(())
     }
@@ -325,23 +337,23 @@ impl DeveloperManager {
         password: &str,
         temporary: bool,
     ) -> Result<(), DevError> {
-        let Some(dev) = self.account_repo.get_account(id).await? else {
+        let Some(dev) = self.account_repo.get_account(&self.db.conn, id).await? else {
             return Err(DevError::NotFound);
         };
 
         let mut dev = dev.into_active_model();
         dev.password_hash = Set(self.hash_password(password)?);
         dev.setup_complete = Set(!temporary);
-        self.account_repo.update(dev).await?;
+        self.account_repo.update(&self.db.conn, dev).await?;
 
         // invalidate all sessions for this user
-        self.session_repo.delete_all_for_account(id).await?;
+        self.session_repo.delete_all_for_account(&self.db.conn, id).await?;
 
         Ok(())
     }
 
     pub async fn get_developers(&self) -> Result<Vec<Developer>, DevError> {
-        let developers = self.account_repo.get_all().await?;
+        let developers = self.account_repo.get_all(&self.db.conn).await?;
         Ok(developers.into_iter().map(Into::into).collect())
     }
 
@@ -367,7 +379,7 @@ impl DeveloperManager {
             ..Default::default()
         };
 
-        let key = self.api_key_repo.save(model).await?;
+        let key = self.api_key_repo.save(&self.db.conn, model).await?;
         self.api_keys.insert(key.id, key.clone());
 
         Ok(key.into())
@@ -381,20 +393,25 @@ impl DeveloperManager {
         scope: &str,
         request_reload_ns: u64,
     ) -> Result<DevApiKey, DevError> {
-        let mut key = self.api_key_repo.get_key(key_id).await?.ok_or(DevError::NotFound)?.into_active_model();
+        let mut key = self
+            .api_key_repo
+            .get_key(&self.db.conn, key_id)
+            .await?
+            .ok_or(DevError::NotFound)?
+            .into_active_model();
         key.name = Set(name.to_owned());
         key.description = Set(description.to_owned());
         key.scope = Set(scope.to_owned());
         key.request_reload_ns = Set(request_reload_ns.max(1) as i64);
 
-        let key = self.api_key_repo.update(key).await?;
+        let key = self.api_key_repo.update(&self.db.conn, key).await?;
         self.api_keys.insert(key.id, key.clone());
 
         Ok(key.into())
     }
 
     pub async fn delete_key(&self, key_id: i64) -> Result<(), DevError> {
-        if !self.api_key_repo.delete(key_id).await? {
+        if !self.api_key_repo.delete(&self.db.conn, key_id).await? {
             return Err(DevError::NotFound);
         }
 
@@ -407,14 +424,14 @@ impl DeveloperManager {
     pub async fn rotate_key(&self, dev_id: i64, key_id: i64, new_secret: &str) -> Result<String, DevError> {
         let mut key = self
             .api_key_repo
-            .get_key(key_id)
+            .get_key(&self.db.conn, key_id)
             .await?
             .filter(|k| k.owner == dev_id)
             .ok_or(DevError::NotFound)?
             .into_active_model();
 
         key.secret = Set(new_secret.to_owned());
-        let new_model = self.api_key_repo.update(key).await?;
+        let new_model = self.api_key_repo.update(&self.db.conn, key).await?;
         self.api_keys.insert(key_id, new_model);
 
         Ok(self.encode_key(key_id, new_secret))

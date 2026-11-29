@@ -1,6 +1,6 @@
 use axum::Router;
 
-use crate::{config::AppConfig, state::AppState, util::SessionStoreAdapter};
+use crate::{config::AppConfig, db::repository::DevSessionStore, state::AppState, util::SessionStoreAdapter};
 
 mod admin;
 mod dashboard;
@@ -9,7 +9,7 @@ mod session;
 
 pub fn router(state: &AppState, config: &AppConfig) -> Router<AppState> {
     let session_layer = SessionStoreAdapter::new_layer(
-        state.database.dev_session_repository.clone(),
+        DevSessionStore::new(state.database.conn.clone()),
         config.web.session_expiry,
     )
     .with_name("argon_dev");

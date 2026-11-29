@@ -4,7 +4,10 @@ use axum::{
     routing::{get, post},
 };
 
-use crate::{config::AppConfig, routes::util::rate_limited, state::AppState, util::SessionStoreAdapter};
+use crate::{
+    config::AppConfig, db::repository::UserSessionStore, routes::util::rate_limited, state::AppState,
+    util::SessionStoreAdapter,
+};
 
 mod account;
 mod error;
@@ -12,7 +15,7 @@ mod session;
 
 pub fn router(state: &AppState, config: &AppConfig) -> Router<AppState> {
     let session_layer = SessionStoreAdapter::new_layer(
-        state.database.user_session_repository.clone(),
+        UserSessionStore::new(state.database.conn.clone()),
         config.web.session_expiry,
     )
     .with_name("argon_user");
