@@ -8,7 +8,7 @@ ENV CARGO_HOME=/cargo \
     PATH="/cargo/bin:/rustup/toolchains/${RUST_NIGHTLY_VERSION}/bin:/zig:$PATH"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    pkg-config ca-certificates curl xz-utils build-essential \
+    pkg-config ca-certificates curl xz-utils build-essential git \
     && rm -rf /var/lib/apt/lists/* \
     && curl https://sh.rustup.rs -sSf | sh -s -- -y --profile minimal --default-toolchain ${RUST_NIGHTLY_VERSION} \
     && curl -L https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz | tar -xJ && mv zig-x86_64-linux-${ZIG_VERSION} /zig \
@@ -46,14 +46,14 @@ RUN case "$TARGETARCH" in \
     esac
 
 # build dependencies
-RUN cargo chef cook --release --locked --zigbuild --target $(cat /target.txt) --features docker --recipe-path recipe.json
+RUN cargo chef cook --release --zigbuild --target $(cat /target.txt) --features docker --recipe-path recipe.json
 
 # build the project
 COPY node ./node
 COPY shared ./shared
 COPY central ./central
 COPY Cargo.toml Cargo.lock ./
-RUN cargo zigbuild --release --locked --target $(cat /target.txt) --features docker
+RUN cargo zigbuild --release --target $(cat /target.txt) --features docker
 
 ## debian runtime base ##
 FROM debian:trixie-slim AS runtime-base
