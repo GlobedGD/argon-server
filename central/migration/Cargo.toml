@@ -9,9 +9,24 @@ version = "0.1.0"
 name = "migration"
 path = "src/lib.rs"
 
+[[bin]]
+name = "migration"
+path = "src/main.rs"
+required-features = ["cli"]
+
+# The CLI is only needed to run migrations manually; the server applies them in-process.
+[features]
+cli = [
+    "sea-orm-migration/cli",
+    "sea-orm-migration/runtime-tokio",
+    "sea-orm-migration/sqlx-sqlite",
+    "dep:tokio",
+]
+
 [dependencies]
-tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"], optional = true }
 
 [dependencies.sea-orm-migration]
-features = ["runtime-tokio-rustls", "sqlx-sqlite"]
 version = "2.0.0"
+default-features = false
+features = ["runtime-tokio", "sqlx-sqlite"]

@@ -6,5 +6,12 @@ resolver = "2"
 lto = "thin"
 codegen-units = 1
 
+# don't do 1 codegen unit for the servers themselves as it makes compile times much slower
+[profile.release.package.central]
+codegen-units = 4
+
+[profile.release.package.node]
+codegen-units = 4
+
 [profile.dev.package.askama_derive]
 opt-level = 3

@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 anyhow = "1.0.104"
 base64 = "0.23.1"
-config = "0.15.27"
+config = { version = "0.15.27", default-features = false, features = ["toml"] }
 dashmap = { version = "6.2.1", features = ["inline"] }
 parking_lot = "0.13.0"
 reqwest = { version = "0.13.5", features = ["form", "zstd"] }
