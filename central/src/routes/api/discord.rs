@@ -141,7 +141,7 @@ pub async fn unlink(
     ExtractAccManagementToken { claims }: ExtractAccManagementToken,
 ) -> ApiResult<()> {
     let unlinked = user_manager.unlink_discord_user(claims.account_id()).await?;
-    if unlinked {
+    if unlinked.is_some() {
         Ok(())
     } else {
         Err(ApiError::Discord(DiscordError::DiscordNotLinked))

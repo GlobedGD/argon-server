@@ -44,6 +44,8 @@ pub enum DevScope {
     Discord,
     /// Allows looking up the entire registry of linked Discord accounts at once
     DiscordLookupAll,
+    /// Allows unlinking Discord accounts via Discord ID. Sensitive.
+    DiscordUnlink,
 }
 
 pub const DEFAULT_SCOPES: &[DevScope] = &[DevScope::TokenValidation];
@@ -61,6 +63,7 @@ impl DevScope {
             DevScope::TokenValidation => "token",
             DevScope::Discord => "discord",
             DevScope::DiscordLookupAll => "discord-lookup-all",
+            DevScope::DiscordUnlink => "discord-unlink",
         }
     }
 

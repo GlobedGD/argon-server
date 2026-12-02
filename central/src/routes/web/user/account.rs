@@ -105,7 +105,7 @@ pub async fn unlink_discord(
     verify_csrf_token(&session, &data.csrf_token).await?;
 
     let unlinked = user_manager.unlink_discord_user(user.account_id).await?;
-    if unlinked {
+    if unlinked.is_some() {
         Ok(Redirect::to("/account"))
     } else {
         redirect_with_flash(&session, "/account", Flash::error("Not linked to a Discord account")).await

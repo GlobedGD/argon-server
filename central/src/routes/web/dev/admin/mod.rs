@@ -247,7 +247,7 @@ pub async fn unlink_user_discord(
         return Err(WebError::NotFound);
     };
 
-    if !user_manager.unlink_discord_user(user.account_id).await? {
+    if user_manager.unlink_discord_user(user.account_id).await?.is_none() {
         return Err(WebError::BadRequest("User does not have a linked Discord account".to_owned()));
     }
 

@@ -6,7 +6,7 @@ use shared::message::GDAccountData;
 
 use crate::{
     developer::DevScope,
-    discord::client::DiscordUserData,
+    discord::{client::DiscordUserData, error::Error as DiscordError},
     routes::{api::ApiError, util::extractors::ApiKeyRateLimit},
     user::UserManager,
 };
@@ -181,4 +181,45 @@ pub async fn discord_lookup_all(
             })
             .collect(),
     }))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct DiscordUnlinkData {
+    discord_id: u64,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct DiscordUnlinkResponse {
+    linked_account_id: i32,
+}
+
+/// Unlinks a Discord account from a GD account, given the Discord ID.
+///
+/// This requires an API key with an appropriate scope (DiscordUnlink)
+#[utoipa::path(
+    post,
+    path = "/v2/discord/unlink",
+    tag = "discord",
+    security(("api_key" = [])),
+    request_body = DiscordUnlinkData,
+    responses(
+        (status = 200, body = DiscordUnlinkResponse, description = "The Discord account was unlinked successfully"),
+        (status = 401, body = ErrorBody, description = "The provided API key is invalid"),
+        (status = 429, body = ErrorBody, description = "Rate limited"),
+        (status = 500, body = ErrorBody),
+    ),
+)]
+pub async fn discord_unlink(
+    State(user_manager): State<Arc<UserManager>>,
+    ApiKeyRateLimit: ApiKeyRateLimit<{ DevScope::DiscordUnlink }>,
+    Json(body): Json<DiscordUnlinkData>,
+) -> ApiResult<Json<DiscordUnlinkResponse>> {
+    let unlinked = user_manager.unlink_discord_user_by_discord_id(body.discord_id as i64).await?;
+    if let Some(user) = unlinked {
+        Ok(Json(DiscordUnlinkResponse {
+            linked_account_id: user.id as i32,
+        }))
+    } else {
+        Err(ApiError::Discord(DiscordError::DiscordNotLinked))
+    }
 }

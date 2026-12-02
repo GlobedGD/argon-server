@@ -5,7 +5,7 @@ use std::{
 
 use chrono::Utc;
 use dashmap::DashMap;
-use sea_orm::{ActiveValue::Set, IntoActiveModel};
+use sea_orm::{ActiveValue::Set, DatabaseTransaction, IntoActiveModel};
 use shared::message::GDAccountData;
 use thiserror::Error;
 use uuid::Uuid;
@@ -376,26 +376,43 @@ impl UserManager {
         Ok(model.map(Into::into))
     }
 
-    /// Unlinks a user, returns whether the user was actually linked
-    pub async fn unlink_discord_user(&self, account_id: i32) -> Result<bool> {
+    /// Unlinks a user given GD account ID. If the user was linked, returns the data of the user that was linked.
+    pub async fn unlink_discord_user(&self, account_id: i32) -> Result<Option<user::Model>> {
         self.db
-            .transaction(async |tx| -> Result<bool> {
+            .transaction(async |tx| {
                 let Some(user) = self.user_repository.get_user(tx, account_id).await? else {
-                    return Ok(false);
+                    return Ok(None);
                 };
 
-                let had_discord = self.discord_user_repository.delete_by_user_id(tx, account_id).await?;
-                if user.discord_id.is_none() && !had_discord {
-                    return Ok(false);
-                }
-
-                let mut model = user.into_active_model();
-                model.discord_id = Set(None);
-                self.user_repository.update(tx, model).await?;
-
-                Ok(true)
+                self.unlink_inner(tx, user).await
             })
             .await
+    }
+
+    /// Unlinks a user given discord account ID. If the user was linked, returns the data of the user that was linked.
+    pub async fn unlink_discord_user_by_discord_id(&self, discord_id: i64) -> Result<Option<user::Model>> {
+        self.db
+            .transaction(async |tx| {
+                let Some(user) = self.user_repository.get_user_by_discord_id(tx, discord_id).await? else {
+                    return Ok(None);
+                };
+
+                self.unlink_inner(tx, user).await
+            })
+            .await
+    }
+
+    async fn unlink_inner(&self, tx: &DatabaseTransaction, user: user::Model) -> Result<Option<user::Model>> {
+        let had_discord = self.discord_user_repository.delete_by_user_id(tx, user.id as i32).await?;
+        if user.discord_id.is_none() && !had_discord {
+            return Ok(None);
+        }
+
+        let mut model = user.into_active_model();
+        model.discord_id = Set(None);
+        let model = self.user_repository.update(tx, model).await?;
+
+        Ok(Some(model))
     }
 
     pub async fn link_discord_account(&self, account_id: i32, data: DiscordUserData) -> ApiResult<()> {

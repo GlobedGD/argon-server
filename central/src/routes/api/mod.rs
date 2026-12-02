@@ -5,7 +5,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use crate::{config::AppConfig, routes::util::rate_limited, state::AppState};
 
 mod account;
-mod check;
+mod dev;
 mod discord;
 mod error;
 pub mod openapi;
@@ -37,9 +37,10 @@ pub fn router(state: &AppState, config: &AppConfig) -> (Router<AppState>, OpenAp
 
     let (misc_router, misc_doc) = OpenApiRouter::new()
         // token validation (no rate limit, as already done by the extractor there)
-        .routes(routes!(check::check))
-        .routes(routes!(check::discord_lookup))
-        .routes(routes!(check::discord_lookup_all))
+        .routes(routes!(dev::check))
+        .routes(routes!(dev::discord_lookup))
+        .routes(routes!(dev::discord_lookup_all))
+        .routes(routes!(dev::discord_unlink))
         .routes(routes!(status::status))
         .split_for_parts();
 
