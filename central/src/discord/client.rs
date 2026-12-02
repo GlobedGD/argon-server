@@ -3,7 +3,11 @@ use std::time::{Duration, Instant};
 use dashmap::DashMap;
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 
-use crate::{config::AppConfig, db::entity::discord_user, discord::error::Error};
+use crate::{
+    config::AppConfig,
+    db::entity::discord_user,
+    discord::{DiscordId, error::Error},
+};
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -55,7 +59,9 @@ pub struct DiscordClient {
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct DiscordUserData {
+    /// Deprecated, use `id_str` or make sure you can handle `id` being both a u64 and a string with a u64
     pub id: u64,
+    pub id_str: DiscordId,
     /// Not set for some users that were migrated from the old system
     pub username: Option<String>,
     /// Not set for some users that were migrated from the old system
@@ -64,7 +70,9 @@ pub struct DiscordUserData {
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct DiscordUserDataFull {
+    /// Deprecated, use `id_str` or make sure you can handle `id` being both a u64 and a string with a u64
     pub id: u64,
+    pub id_str: DiscordId,
     /// Not set for some users that were migrated from the old system
     pub username: Option<String>,
     /// Not set for some users that were migrated from the old system
@@ -83,6 +91,7 @@ impl From<discord_user::Model> for DiscordUserDataFull {
     fn from(model: discord_user::Model) -> Self {
         Self {
             id: model.discord_id as u64,
+            id_str: DiscordId(model.discord_id as u64),
             username: model.username,
             avatar_url: model.avatar_url,
             last_sync_time: model.last_sync_time,
@@ -94,6 +103,7 @@ impl From<discord_user::Model> for DiscordUserData {
     fn from(model: discord_user::Model) -> Self {
         Self {
             id: model.discord_id as u64,
+            id_str: DiscordId(model.discord_id as u64),
             username: model.username,
             avatar_url: model.avatar_url,
         }
@@ -104,6 +114,7 @@ impl From<DiscordUserDataFull> for DiscordUserData {
     fn from(full: DiscordUserDataFull) -> Self {
         Self {
             id: full.id,
+            id_str: full.id_str,
             username: full.username,
             avatar_url: full.avatar_url,
         }
@@ -223,6 +234,7 @@ impl DiscordClient {
 
         Ok(DiscordUserData {
             id: user.id as u64,
+            id_str: DiscordId(user.id as u64),
             username: Some(user.username),
             avatar_url: Some(self.avatar_url(user.id, user.avatar.as_deref())),
         })

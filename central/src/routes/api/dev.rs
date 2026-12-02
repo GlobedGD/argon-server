@@ -6,7 +6,7 @@ use shared::message::GDAccountData;
 
 use crate::{
     developer::DevScope,
-    discord::{client::DiscordUserData, error::Error as DiscordError},
+    discord::{DiscordId, client::DiscordUserData, error::Error as DiscordError},
     routes::{api::ApiError, util::extractors::ApiKeyRateLimit},
     user::UserManager,
 };
@@ -83,7 +83,7 @@ pub struct DiscordLookupData {
     account_id: Option<i32>,
     /// Discord user ID to look up. If both are provided, this is ignored.
     #[serde(default)]
-    discord_id: Option<u64>,
+    discord_id: Option<DiscordId>,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -132,7 +132,7 @@ pub async fn discord_lookup(
         }
     } else if let Some(discord_id) = body.discord_id {
         if let Some((account_id, discord_user)) =
-            user_manager.get_user_data_by_discord_id(discord_id as i64).await?
+            user_manager.get_user_data_by_discord_id(discord_id.as_i64()).await?
         {
             return Ok(Json(DiscordLookupResponse {
                 account_id,
@@ -185,7 +185,7 @@ pub async fn discord_lookup_all(
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct DiscordUnlinkData {
-    discord_id: u64,
+    discord_id: DiscordId,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -214,7 +214,7 @@ pub async fn discord_unlink(
     ApiKeyRateLimit: ApiKeyRateLimit<{ DevScope::DiscordUnlink }>,
     Json(body): Json<DiscordUnlinkData>,
 ) -> ApiResult<Json<DiscordUnlinkResponse>> {
-    let unlinked = user_manager.unlink_discord_user_by_discord_id(body.discord_id as i64).await?;
+    let unlinked = user_manager.unlink_discord_user_by_discord_id(body.discord_id.as_i64()).await?;
     if let Some(user) = unlinked {
         Ok(Json(DiscordUnlinkResponse {
             linked_account_id: user.id as i32,
