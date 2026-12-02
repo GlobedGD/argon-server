@@ -2,12 +2,25 @@
 {% block title %}Log in{% endblock %}
 {% block content %}
 
-<article class="login-card">
-    <h1>Log in via GD</h1>
-    <p>To log into this page, you need to open in-game settings of the Argon mod, and click "Website Login".</p>
-    <br>
-    <img src="/assets/website-login-screenshot-1.png">
-    <img src="/assets/website-login-screenshot-2.png">
-</article>
+{% include "widgets/flash.html" %}
+
+<div class="grid">
+    <article class="login-card">
+        <h1>Log in via GD</h1>
+        <p>To log into this page, you need to open in-game settings of the Argon mod, and click "Website Login".</p>
+        <br>
+        <img src="/assets/website-login-screenshot-1.png">
+        <img src="/assets/website-login-screenshot-2.png">
+    </article>
+
+    {% if discord_enabled %}
+    <article class="login-discord-card">
+        <h1>Log in via Discord</h1>
+        <p>Alternatively, if you linked your Discord account to Globed or Argon, log in with Discord:</p>
+        <br>
+        <a href="/login/discord" class="login-discord-btn">Log in with Discord</a>
+    </article>
+    {% endif %}
+</div>
 
 {% endblock %}

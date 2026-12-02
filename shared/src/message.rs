@@ -10,6 +10,14 @@ pub struct GDAccountData {
     pub username: String,
 }
 
+/// Like `GDAccountData`, but there is no guarantee we know the user ID or username.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GDPartialAccountData {
+    pub account_id: i32,
+    pub user_id: Option<i32>,
+    pub username: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct UserChallenge {
     pub resource: ResourceKey,

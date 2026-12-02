@@ -8,15 +8,40 @@ use crate::{config::AppConfig, db::entity::discord_user, discord::error::Error};
 type Result<T> = std::result::Result<T, Error>;
 
 pub enum OauthFlowType {
-    Link,
-    Sync,
+    Link(i32),
+    Sync(i32),
+    Login,
 }
 
+// Link attempt
+
 struct LinkAttempt {
-    account_id: i32,
     return_to: Option<String>,
     flow_type: OauthFlowType,
     started_at: Instant,
+}
+
+impl LinkAttempt {
+    pub fn generate_state(&self) -> (u64, String) {
+        let secret = rand::random::<u64>();
+
+        match &self.flow_type {
+            OauthFlowType::Link(account_id) | OauthFlowType::Sync(account_id) => {
+                (secret, format!("{}-{}", account_id, secret))
+            }
+            OauthFlowType::Login => (secret, format!("login-{}", secret)),
+        }
+    }
+
+    /// Accepts the first half, without the dash and secret
+    pub fn matches_state(&self, flow_state_str: &str) -> bool {
+        match &self.flow_type {
+            OauthFlowType::Link(account_id) | OauthFlowType::Sync(account_id) => {
+                flow_state_str.parse::<i32>().is_ok_and(|id| id == *account_id)
+            }
+            OauthFlowType::Login => flow_state_str == "login",
+        }
+    }
 }
 
 pub struct DiscordClient {
@@ -98,8 +123,12 @@ impl From<DiscordUserDataFull> for DiscordView {
     }
 }
 
+pub struct OauthFlowStarted {
+    pub redirect_url: String,
+    pub state: String,
+}
+
 pub struct SuccessfulOauthFlow {
-    pub account_id: i32,
     pub access_token: String,
     pub return_to: Option<String>,
     pub flow_type: OauthFlowType,
@@ -133,43 +162,38 @@ impl DiscordClient {
         self.link_attempts.retain(|_, v| v.started_at.elapsed() < Duration::from_mins(5));
     }
 
-    pub fn begin_oauth_flow(
-        &self,
-        account_id: i32,
-        flow_type: OauthFlowType,
-        return_to: Option<String>,
-    ) -> String {
-        let secret: u64 = rand::random();
+    pub fn begin_oauth_flow(&self, flow_type: OauthFlowType, return_to: Option<String>) -> OauthFlowStarted {
+        let attempt = LinkAttempt {
+            return_to,
+            flow_type,
+            started_at: Instant::now(),
+        };
+        let (secret, state) = attempt.generate_state();
 
-        self.link_attempts.insert(
-            secret,
-            LinkAttempt {
-                account_id,
-                return_to,
-                flow_type,
-                started_at: Instant::now(),
-            },
+        self.link_attempts.insert(secret, attempt);
+
+        let redirect_url = format!(
+            "https://discord.com/api/oauth2/authorize?client_id={}&redirect_uri={}&response_type=code&scope=identify&state={}",
+            self.client_id, self.redirect_uri, state
         );
 
-        format!(
-            "https://discord.com/api/oauth2/authorize?client_id={}&redirect_uri={}&response_type=code&scope=identify&state={}-{}",
-            self.client_id, self.redirect_uri, account_id, secret
-        )
+        OauthFlowStarted {
+            redirect_url,
+            state,
+        }
     }
 
     pub async fn try_finish_oauth_flow(&self, code: &str, state: &str) -> Result<SuccessfulOauthFlow> {
-        let (account_id_str, secret_str) = state.split_once('-').ok_or(Error::MalformedCallback)?;
-        let account_id = account_id_str.parse::<i32>()?;
+        let (flow_state_str, secret_str) = state.split_once('-').ok_or(Error::MalformedCallback)?;
         let secret = secret_str.parse::<u64>()?;
 
         let (_, attempt) = self.link_attempts.remove(&secret).ok_or(Error::MismatchedState)?;
-        if attempt.account_id != account_id {
+        if !attempt.matches_state(flow_state_str) {
             return Err(Error::MismatchedState);
         }
 
         let token = self.get_oauth2_token(code).await?;
         Ok(SuccessfulOauthFlow {
-            account_id,
             access_token: token,
             return_to: attempt.return_to,
             flow_type: attempt.flow_type,

@@ -3,21 +3,17 @@ use std::sync::Arc;
 use axum::{
     Json,
     extract::{Query, State},
-    response::Redirect,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
     discord::{
-        client::{DiscordClient, DiscordUserData, DiscordUserDataFull, OauthFlowType, SuccessfulOauthFlow},
+        client::{DiscordClient, DiscordUserDataFull, OauthFlowType},
         error::Error as DiscordError,
     },
     routes::{
         api::{ApiError, ApiResult, error::ErrorBody},
-        util::{
-            extractors::ExtractAccManagementToken,
-            responders::{Either, NoCache},
-        },
+        util::{extractors::ExtractAccManagementToken, responders::NoCache},
     },
     user::UserManager,
 };
@@ -88,11 +84,10 @@ pub async fn link(
         return Err(ApiError::BadRedirectUrl);
     }
 
-    let redirect_url =
-        discord_client.begin_oauth_flow(claims.account_id(), OauthFlowType::Link, query.return_to);
+    let flow = discord_client.begin_oauth_flow(OauthFlowType::Link(claims.account_id()), query.return_to);
 
     Ok(NoCache(Json(Oauth2RedirectResponse {
-        authorize_url: redirect_url,
+        authorize_url: flow.redirect_url,
     })))
 }
 
@@ -117,11 +112,10 @@ pub async fn sync(
         return Err(ApiError::BadRedirectUrl);
     }
 
-    let redirect_url =
-        discord_client.begin_oauth_flow(claims.account_id(), OauthFlowType::Sync, query.return_to);
+    let flow = discord_client.begin_oauth_flow(OauthFlowType::Sync(claims.account_id()), query.return_to);
 
     Ok(NoCache(Json(Oauth2RedirectResponse {
-        authorize_url: redirect_url,
+        authorize_url: flow.redirect_url,
     })))
 }
 
@@ -146,55 +140,4 @@ pub async fn unlink(
     } else {
         Err(ApiError::Discord(DiscordError::DiscordNotLinked))
     }
-}
-
-#[derive(Deserialize)]
-pub struct CallbackQuery {
-    code: String,
-    state: String,
-}
-
-pub async fn link_callback(
-    State(user_manager): State<Arc<UserManager>>,
-    State(discord_client): State<Arc<DiscordClient>>,
-    Query(CallbackQuery { code, state }): Query<CallbackQuery>,
-) -> ApiResult<Either<Redirect, String>> {
-    let SuccessfulOauthFlow {
-        account_id,
-        access_token,
-        return_to,
-        flow_type,
-    } = discord_client.try_finish_oauth_flow(&code, &state).await?;
-
-    // get user details
-    let data = discord_client.get_self_user(&access_token).await?;
-
-    // handle the result
-    callback_followup(&user_manager, account_id, data, flow_type).await?;
-
-    Ok(if let Some(uri) = return_to {
-        Either::First(Redirect::to(&uri))
-    } else {
-        Either::Second("Link successful, you can close this tab now.".to_owned())
-    })
-}
-
-async fn callback_followup(
-    user_manager: &UserManager,
-    account_id: i32,
-    discord_data: DiscordUserData,
-    flow_type: OauthFlowType,
-) -> ApiResult<()> {
-    match flow_type {
-        OauthFlowType::Link => {
-            // store in database
-            user_manager.link_discord_account(account_id, discord_data).await?;
-        }
-
-        OauthFlowType::Sync => {
-            // refresh some fields using the fetched data
-            user_manager.sync_discord_account(account_id, discord_data).await?;
-        }
-    }
-    Ok(())
 }

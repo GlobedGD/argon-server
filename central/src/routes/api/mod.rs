@@ -1,4 +1,4 @@
-use axum::{Router, routing::get};
+use axum::Router;
 use utoipa::openapi::OpenApi;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
@@ -28,8 +28,6 @@ fn discord_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(discord::unlink))
         .routes(routes!(discord::link))
         .routes(routes!(discord::sync))
-        // keep the callback outside of /v2/ so it doesn't need to be updated whenever /v3/ is out
-        .route("/oauth/discord/callback", get(discord::link_callback))
 }
 
 pub fn router(state: &AppState, config: &AppConfig) -> (Router<AppState>, OpenApi) {

@@ -6,7 +6,7 @@ use std::{
 use chrono::Utc;
 use dashmap::DashMap;
 use sea_orm::{ActiveValue::Set, DatabaseTransaction, IntoActiveModel};
-use shared::message::GDAccountData;
+use shared::message::{GDAccountData, GDPartialAccountData};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -20,7 +20,6 @@ use crate::{
         client::{DiscordClient, DiscordUserData, DiscordUserDataFull},
         error::Error as DiscordError,
     },
-    routes::api::{ApiError, ApiResult},
     token::{AccessToken, RefreshToken, Scope, TokenClaims, TokenIssuer},
     user::{TokenValidationError, User},
 };
@@ -255,18 +254,25 @@ impl UserManager {
 
     /// Gets a user from the database or creates one lazily. Does not insert into database eagerly.
     /// If the user existed in the database, this does however eagerly update the username & user ID in the database if they are not present or oudated.
-    pub async fn get_or_create_user(&self, account_data: &GDAccountData) -> Result<User> {
+    pub async fn get_or_create_user(&self, account_data: &GDPartialAccountData) -> Result<User> {
         let model = self.user_repository.get_user(&self.db.conn, account_data.account_id).await?;
 
         match model {
             Some(mut model) => {
-                if model.username.as_deref().is_none_or(|u| u != account_data.username)
-                    || model.gd_user_id.is_none_or(|id| id != account_data.user_id as i64)
-                {
+                let update_username = account_data
+                    .username
+                    .as_ref()
+                    .is_some_and(|username| model.username.as_ref().is_none_or(|u| u != username));
+
+                let update_user_id = account_data
+                    .user_id
+                    .is_some_and(|user_id| model.gd_user_id.is_none_or(|id| id != user_id as i64));
+
+                if update_username || update_user_id {
                     // update the user in the database
                     let mut active = model.into_active_model();
-                    active.username = Set(Some(account_data.username.clone()));
-                    active.gd_user_id = Set(Some(account_data.user_id as i64));
+                    active.username = Set(account_data.username.clone());
+                    active.gd_user_id = Set(account_data.user_id.map(|id| id as i64));
                     model = self.user_repository.update(&self.db.conn, active).await?;
                 }
 
@@ -415,7 +421,7 @@ impl UserManager {
         Ok(Some(model))
     }
 
-    pub async fn link_discord_account(&self, account_id: i32, data: DiscordUserData) -> ApiResult<()> {
+    pub async fn link_discord_account(&self, account_id: i32, data: DiscordUserData) -> Result<()> {
         let discord_id = data.id as i64;
 
         self.db
@@ -431,7 +437,7 @@ impl UserManager {
                 match user.discord_id.take().flatten() {
                     Some(id) if id != discord_id => {
                         // user is already linked to a different discord account
-                        return Err(ApiError::Discord(DiscordError::DiscordAlreadyLinked));
+                        return Err(UserManagerError::Discord(DiscordError::DiscordAlreadyLinked));
                     }
 
                     _ => {
@@ -446,7 +452,7 @@ impl UserManager {
                     .await?
                     .is_some_and(|u| u.user_id != account_id as i64)
                 {
-                    return Err(ApiError::Discord(DiscordError::DiscordLinkedToAnotherAccount));
+                    return Err(UserManagerError::Discord(DiscordError::DiscordLinkedToAnotherAccount));
                 }
 
                 user.discord_id = Set(Some(discord_id));
@@ -468,9 +474,9 @@ impl UserManager {
     }
 
     /// Refreshes fields such as username and avatar URL in the given discord user
-    pub async fn sync_discord_account(&self, account_id: i32, data: DiscordUserData) -> ApiResult<()> {
+    pub async fn sync_discord_account(&self, account_id: i32, data: DiscordUserData) -> Result<()> {
         if !self.discord_user_repository.sync_details(&self.db.conn, account_id, data).await? {
-            return Err(ApiError::Discord(DiscordError::DiscordNotLinked));
+            return Err(UserManagerError::Discord(DiscordError::DiscordNotLinked));
         }
 
         Ok(())

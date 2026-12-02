@@ -7,16 +7,16 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
 };
 use serde::Deserialize;
-use shared::message::GDAccountData;
+use shared::message::GDPartialAccountData;
 use tower_sessions::Session;
 
 use crate::{
     db::repository::USER_SESSION_DATA_KEY,
-    discord::client::{DiscordClient, DiscordView, OauthFlowType},
+    discord::client::{DiscordClient, DiscordUserData, DiscordView, OauthFlowType, SuccessfulOauthFlow},
     routes::web::{
         Html,
         csrf::{csrf_token, verify_csrf_token},
-        flash::{Flash, redirect_with_flash, take_flash},
+        flash::{Flash, redirect_with_flash, set_flash, take_flash},
         user::{
             error::{WebError, WebResult},
             session::UserSession,
@@ -24,6 +24,8 @@ use crate::{
     },
     user::{User, UserManager},
 };
+
+const SESSION_DISCORD_OAUTH_STATE_KEY: &str = "discord_oauth_state";
 
 #[derive(Template)]
 #[template(path = "account.html")]
@@ -91,10 +93,10 @@ pub async fn link_discord(
 ) -> WebResult<Redirect> {
     verify_csrf_token(&session, &data.csrf_token).await?;
 
-    let redirect_url =
-        discord_client.begin_oauth_flow(user.account_id, OauthFlowType::Link, Some("/account".to_owned()));
+    let flow =
+        discord_client.begin_oauth_flow(OauthFlowType::Link(user.account_id), Some("/account".to_owned()));
 
-    Ok(Redirect::to(&redirect_url))
+    Ok(Redirect::to(&flow.redirect_url))
 }
 
 pub async fn unlink_discord(
@@ -119,10 +121,10 @@ pub async fn sync_discord(
 ) -> WebResult<Redirect> {
     verify_csrf_token(&session, &data.csrf_token).await?;
 
-    let redirect_url =
-        discord_client.begin_oauth_flow(user.account_id, OauthFlowType::Sync, Some("/account".to_owned()));
+    let flow =
+        discord_client.begin_oauth_flow(OauthFlowType::Sync(user.account_id), Some("/account".to_owned()));
 
-    Ok(Redirect::to(&redirect_url))
+    Ok(Redirect::to(&flow.redirect_url))
 }
 
 #[derive(Deserialize)]
@@ -132,7 +134,10 @@ pub struct LoginQuery {
 
 #[derive(Template, Default)]
 #[template(path = "login.html")]
-pub struct LoginTemplate {}
+pub struct LoginTemplate {
+    flash: Option<Flash>,
+    discord_enabled: bool,
+}
 
 pub async fn get_login(
     State(manager): State<Arc<UserManager>>,
@@ -153,12 +158,28 @@ pub async fn get_login(
         }
     }
 
-    if session.get::<GDAccountData>(USER_SESSION_DATA_KEY).await?.is_some() {
+    if session.get::<GDPartialAccountData>(USER_SESSION_DATA_KEY).await?.is_some() {
         return Ok(Redirect::to("/account").into_response());
     }
 
     // render the login page
-    Ok(Html(LoginTemplate {}).into_response())
+    Ok(Html(LoginTemplate {
+        flash: take_flash(&session).await?,
+        discord_enabled: manager.discord_enabled(),
+    })
+    .into_response())
+}
+
+pub async fn get_login_discord(
+    State(discord_client): State<Arc<DiscordClient>>,
+    session: Session,
+) -> WebResult<Redirect> {
+    let flow = discord_client.begin_oauth_flow(OauthFlowType::Login, Some("/account".to_owned()));
+
+    // store state in session
+    session.insert(SESSION_DISCORD_OAUTH_STATE_KEY, flow.state).await?;
+
+    Ok(Redirect::to(&flow.redirect_url))
 }
 
 #[derive(Deserialize)]
@@ -171,4 +192,98 @@ pub async fn logout(session: Session, Form(data): Form<LogoutData>) -> WebResult
 
     session.flush().await?;
     Ok(Redirect::to("/login"))
+}
+
+// Discord callback, used for both web and api
+
+#[derive(Deserialize)]
+pub struct CallbackQuery {
+    code: String,
+    state: String,
+}
+
+pub async fn discord_link_callback(
+    State(user_manager): State<Arc<UserManager>>,
+    State(discord_client): State<Arc<DiscordClient>>,
+    Query(CallbackQuery { code, state }): Query<CallbackQuery>,
+    session: Session,
+) -> WebResult<Redirect> {
+    let SuccessfulOauthFlow {
+        access_token,
+        return_to,
+        flow_type,
+    } = discord_client.try_finish_oauth_flow(&code, &state).await?;
+
+    // verify state if appropriate
+    if matches!(flow_type, OauthFlowType::Login) {
+        let stored_state = session.remove::<String>(SESSION_DISCORD_OAUTH_STATE_KEY).await?;
+        if !stored_state.is_some_and(|s| s == state) {
+            return Err(WebError::Forbidden);
+        }
+    }
+
+    // get user details
+    let data = discord_client.get_self_user(&access_token).await?;
+
+    // handle the result
+    callback_followup(&user_manager, data, flow_type, &session).await?;
+
+    Ok(if let Some(uri) = return_to {
+        Redirect::to(&uri)
+    } else {
+        Redirect::to("/oauth/discord/success")
+    })
+}
+
+async fn callback_followup(
+    user_manager: &UserManager,
+    discord_data: DiscordUserData,
+    flow_type: OauthFlowType,
+    session: &Session,
+) -> WebResult<()> {
+    match flow_type {
+        OauthFlowType::Link(account_id) => {
+            // store in database
+            user_manager.link_discord_account(account_id, discord_data).await?;
+        }
+
+        OauthFlowType::Sync(account_id) => {
+            // refresh some fields using the fetched data
+            user_manager.sync_discord_account(account_id, discord_data).await?;
+        }
+
+        OauthFlowType::Login => {
+            let Some(user) = user_manager.get_user_by_discord_id(discord_data.id as i64).await? else {
+                set_flash(session, Flash::error("This Discord account is not linked to a GD account"))
+                    .await?;
+
+                return Err(WebError::NotLoggedIn);
+            };
+
+            // successful auth
+            session.cycle_id().await?;
+            session
+                .insert(
+                    USER_SESSION_DATA_KEY,
+                    GDPartialAccountData {
+                        account_id: user.account_id,
+                        user_id: None,
+                        username: None,
+                    },
+                )
+                .await?;
+
+            tracing::info!("Inserted account_data into session for user {}", user.account_id);
+        }
+    }
+
+    Ok(())
+}
+
+#[derive(Template, Default)]
+#[template(path = "link_success.html")]
+pub struct LinkSuccessTemplate {}
+
+pub async fn discord_link_success() -> WebResult<Html<LinkSuccessTemplate>> {
+    Ok(Html(LinkSuccessTemplate {}))
 }

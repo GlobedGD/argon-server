@@ -1,5 +1,5 @@
 use serde::Serialize;
-use shared::message::GDAccountData;
+use shared::message::GDPartialAccountData;
 
 use crate::db::entity::user;
 
@@ -14,11 +14,11 @@ pub struct User {
 }
 
 impl User {
-    pub fn new(account_data: &GDAccountData) -> Self {
+    pub fn new(account_data: &GDPartialAccountData) -> Self {
         Self {
             account_id: account_data.account_id,
-            gd_user_id: Some(account_data.user_id),
-            username: Some(account_data.username.clone()),
+            gd_user_id: account_data.user_id,
+            username: account_data.username.clone(),
             advanced_auth: false,
             token_epoch: 0,
             discord_id: None,

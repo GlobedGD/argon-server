@@ -29,8 +29,43 @@ header nav form {
 }
 
 .login-card {
+    max-width: 30rem;
+    margin: 2rem auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.login-discord-card {
     max-width: 26rem;
-    margin: 3rem auto;
+    margin: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.login-discord-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 18px;
+    background-color: #5865f2;
+    color: #ffffff;
+    text-decoration: none;
+    border-radius: 6px;
+}
+
+.login-discord-btn:hover {
+    background-color: #4752c4;
+}
+
+.link-success {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    max-width: fit-content;
+    padding: 2rem 4rem;
+    margin: auto;
 }
 
 .form-error {

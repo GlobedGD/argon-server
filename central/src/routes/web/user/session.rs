@@ -1,5 +1,5 @@
 use axum::{extract::FromRequestParts, http::request::Parts};
-use shared::message::GDAccountData;
+use shared::message::GDPartialAccountData;
 use tower_sessions::Session;
 use tracing::warn;
 
@@ -22,10 +22,11 @@ impl FromRequestParts<AppState> for UserSession {
 async fn user_session(parts: &mut Parts, state: &AppState) -> Result<Option<UserSession>, WebError> {
     let session = Session::from_request_parts(parts, state).await.expect("session middleware unavailable");
 
-    let Some(account_data) = session.get::<GDAccountData>(USER_SESSION_DATA_KEY).await.map_err(|e| {
-        warn!("error getting account_data from session: {e:?}");
-        WebError::NotLoggedIn
-    })?
+    let Some(account_data) =
+        session.get::<GDPartialAccountData>(USER_SESSION_DATA_KEY).await.map_err(|e| {
+            warn!("error getting account_data from session: {e:?}");
+            WebError::NotLoggedIn
+        })?
     else {
         return Ok(None);
     };

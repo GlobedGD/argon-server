@@ -29,6 +29,8 @@ pub enum WebError {
     NotFound,
     #[error("bad request: {0}")]
     BadRequest(String),
+    #[error("discord client error: {0}")]
+    Discord(#[from] crate::discord::error::Error),
     #[error("internal error: {0}")]
     Internal(#[from] anyhow::Error),
 }
@@ -49,7 +51,7 @@ impl From<UserManagerError> for WebError {
         match value {
             UserManagerError::UserNotFound => WebError::NotFound,
             UserManagerError::Database(e) => WebError::Database(e),
-            UserManagerError::Discord(e) => WebError::Internal(anyhow::anyhow!("Discord error: {e}")),
+            UserManagerError::Discord(e) => WebError::Discord(e),
             UserManagerError::AdvancedAuthNotEnabled => {
                 WebError::BadRequest("Advanced auth is not enabled".to_owned())
             }
@@ -70,6 +72,10 @@ impl IntoResponse for WebError {
             Self::Csrf => render_error(StatusCode::FORBIDDEN, "CSRF verification failed, please try again"),
             Self::Forbidden => render_error(StatusCode::FORBIDDEN, "Forbidden"),
             Self::NotFound => render_error(StatusCode::NOT_FOUND, "Page not found"),
+            Self::Discord(e) => {
+                error!("Discord error: {e:?}");
+                render_error(e.status_code(), format!("Discord error: {e}"))
+            }
 
             Self::Database(_) | Self::Session(_) | Self::Internal(_) => {
                 error!("Error handling request: {self:?}");

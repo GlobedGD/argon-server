@@ -12,7 +12,7 @@ use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
     QueryFilter, prelude::Uuid,
 };
-use shared::message::GDAccountData;
+use shared::message::GDPartialAccountData;
 
 pub const USER_SESSION_DATA_KEY: &str = "account_data";
 
@@ -54,7 +54,7 @@ impl UserSessionRepository {
     ) -> Result<user_session::Model> {
         let account_data = data
             .get(USER_SESSION_DATA_KEY)
-            .and_then(|x| serde_json::from_value::<GDAccountData>(x.clone()).ok());
+            .and_then(|x| serde_json::from_value::<GDPartialAccountData>(x.clone()).ok());
 
         let model = user_session::ActiveModel {
             id: Set(uuid),
