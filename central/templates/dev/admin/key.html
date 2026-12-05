@@ -33,7 +33,7 @@
 
         <div class="grid">
             <label>Requests
-                <input type="number" name="requests" min="1" value="1000" required>
+                <input type="number" name="requests" min="1" value="{{ key.rate_limit_rps_str() }}" required>
             </label>
 
             <label>Per

@@ -36,14 +36,21 @@ pub struct DevApiKey {
 }
 
 impl DevApiKey {
-    pub fn rate_limit_summary(&self) -> String {
-        let per_second = Duration::from_secs(1).as_nanos() as f64 / self.request_reload_ns as f64;
-        let mut number_fmt = format!("{:.1}", per_second);
+    pub fn rate_limit_rps(&self) -> f64 {
+        Duration::from_secs(1).as_nanos() as f64 / self.request_reload_ns as f64
+    }
+
+    pub fn rate_limit_rps_str(&self) -> String {
+        let per_second = self.rate_limit_rps();
+        let mut number_fmt = format!("{:.2}", per_second);
         if number_fmt.ends_with(".0") {
             number_fmt.truncate(number_fmt.len() - 2);
         }
+        number_fmt
+    }
 
-        format!("{number_fmt} requests per second")
+    pub fn rate_limit_summary(&self) -> String {
+        format!("{} requests per second", self.rate_limit_rps_str())
     }
 
     pub fn created_at_str(&self) -> String {
