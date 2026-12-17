@@ -2,7 +2,7 @@
 
 Server for the Argon authentication API. Written in Rust.
 
-If you are simply looking to use Argon in your mod, more information on doing that can be found on the [Argon](https://github.com/GlobedGD/argon) repository. This repository only contains the documentation for the [Server API](./docs/server-api.md) (that you'll also need) and the [Client API](./docs/client-api.md) (that you will not need unless you want to make your own Argon client).
+If you are simply looking to use Argon in your mod, more information on doing that can be found on the [Argon](https://github.com/GlobedGD/argon) repository. Detailed API documentation can also be found at https://argon.globed.dev/docs
 
 ## Building the server
 
