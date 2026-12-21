@@ -55,5 +55,18 @@ utoipa-swagger-ui = { version = "10.0.2", features = ["axum", "vendored"] }
 axum-extra = { version = "0.12.6", features = ["form"] }
 itertools = "0.15.0"
 
+# Analytics
+clickhouse = { version = "0.15.3", features = [
+    "rustls-tls",
+    "rustls-tls-ring",
+    "rustls-tls-native-roots",
+    "chrono",
+    "zstd",
+], optional = true }
+include_dir = { version = "0.7.4", optional = true }
+
 [features]
+default = []
+all = ["analytics"]
 docker = ["shared/docker"]
+analytics = ["dep:clickhouse", "dep:include_dir"]

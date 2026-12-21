@@ -30,6 +30,9 @@ pub struct AppConfig {
     pub developers: DevelopersConfig,
     #[serde(default)]
     pub web: WebConfig,
+    #[cfg(feature = "analytics")]
+    #[serde(default)]
+    pub analytics: crate::analytics::Config,
 }
 
 #[derive(Debug, Error)]

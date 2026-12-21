@@ -15,6 +15,8 @@ use tracing::{debug, error, info};
 
 use crate::{config::AppConfig, state::AppState};
 
+#[cfg(feature = "analytics")]
+pub mod analytics;
 pub mod challenge;
 pub mod config;
 pub mod db;

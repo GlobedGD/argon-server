@@ -46,14 +46,14 @@ RUN case "$TARGETARCH" in \
     esac
 
 # build dependencies
-RUN cargo chef cook --release --zigbuild --target $(cat /target.txt) --features docker --recipe-path recipe.json
+RUN cargo chef cook --release --zigbuild --target $(cat /target.txt) --features docker,all --recipe-path recipe.json
 
 # build the project
 COPY node ./node
 COPY shared ./shared
 COPY central ./central
 COPY Cargo.toml Cargo.lock ./
-RUN cargo zigbuild --release --target $(cat /target.txt) --features docker
+RUN cargo zigbuild --release --target $(cat /target.txt) --features docker,all
 
 ## debian runtime base ##
 FROM debian:trixie-slim AS runtime-base

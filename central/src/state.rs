@@ -18,6 +18,8 @@ pub struct AppState {
     pub developer_manager: Arc<DeveloperManager>,
     pub trusted_proxies: Arc<[IpAddr]>,
     pub csrf: Arc<CsrfCookieManager>,
+    #[cfg(feature = "analytics")]
+    pub analytics: Arc<crate::analytics::Analytics>,
 }
 
 impl FromRef<AppState> for Arc<DiscordClient> {
@@ -54,6 +56,8 @@ impl AppState {
             developer_manager,
             trusted_proxies,
             csrf,
+            #[cfg(feature = "analytics")]
+            analytics: Arc::new(crate::analytics::Analytics::new(config).await),
         }
     }
 
