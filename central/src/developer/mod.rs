@@ -150,8 +150,11 @@ impl DeveloperManager {
     }
 
     async fn get_api_key(&self, id: i64, secret: &str) -> Result<ApiKeyClaims, ApiKeyError> {
-        let model =
-            self.api_keys.get(&id).filter(|c| constant_time_eq(c.secret.as_bytes(), secret.as_bytes()));
+        let model = self
+            .api_keys
+            .get(&id)
+            .filter(|c| !c.secret.is_empty())
+            .filter(|c| constant_time_eq(c.secret.as_bytes(), secret.as_bytes()));
 
         if let Some(model) = model {
             Ok(ApiKeyClaims {
