@@ -11,11 +11,15 @@ use crate::config::AppConfig;
 use tracing::error;
 
 pub struct Analytics {
-    client: Client,
+    client: Option<Client>,
 }
 
 impl Analytics {
     pub async fn new(config: &AppConfig) -> Self {
+        if config.analytics.url.is_empty() {
+            return Self { client: None };
+        }
+
         let client = match Client::new(&config.analytics) {
             Ok(c) => c,
             Err(e) => {
@@ -34,6 +38,8 @@ impl Analytics {
             std::process::exit(1);
         };
 
-        Self { client }
+        Self {
+            client: Some(client),
+        }
     }
 }
