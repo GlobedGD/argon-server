@@ -30,6 +30,7 @@ const MAX_PENDING_CHALLENGES: usize = 2048;
 
 struct PendingChallenge {
     answer: u32,
+    secret: Option<u64>,
     id: u32,
     account_id: i32,
     started_at: Instant,
@@ -123,6 +124,7 @@ impl ChallengeController {
         account_id: i32,
         challenge_type: ChallengeType,
         ip_addr: IpAddr,
+        use_secret: bool,
     ) -> Result<ChallengeData, ChallengeError> {
         if self.pending_challenges.len() >= MAX_PENDING_CHALLENGES {
             return Err(ChallengeError::TooManyChallengesInProgress);
@@ -141,12 +143,13 @@ impl ChallengeController {
             RateLimitOutcome::RateLimited { .. } => return Err(ChallengeError::RateLimited),
         }
 
-        let (secret, answer) = if is_legacy {
+        let (value, answer) = if is_legacy {
             compute_challenge_pair_legacy()
         } else {
             compute_challenge_pair()
         };
         let challenge_id = rand::random();
+        let secret = if use_secret { Some(rand::random()) } else { None };
 
         // tell the node to start watching for the challenge result
         node.queue_challenge(resource_key, account_id, challenge_id);
@@ -156,6 +159,7 @@ impl ChallengeController {
             PendingChallenge {
                 id: challenge_id,
                 answer,
+                secret,
                 account_id,
                 started_at: Instant::now(),
                 node,
@@ -169,7 +173,8 @@ impl ChallengeController {
             r#type: resource_key.r#type.into(),
             resource_id: resource_key.id,
             challenge_id,
-            secret,
+            challenge_value: value,
+            secret: secret.unwrap_or(0),
         })
     }
 
@@ -178,7 +183,7 @@ impl ChallengeController {
         account_id: i32,
         ip_addr: IpAddr,
     ) -> Result<ChallengeData, ChallengeError> {
-        self.start_challenge(account_id, ChallengeType::LegacyProfileField, ip_addr)
+        self.start_challenge(account_id, ChallengeType::LegacyProfileField, ip_addr, false)
     }
 
     pub fn poll_challenge(
@@ -186,12 +191,13 @@ impl ChallengeController {
         challenge_id: u32,
         account_id: i32,
         answer: u32,
+        secret: Option<u64>,
     ) -> Result<Option<GDAccountData>, ChallengeError> {
         let node = match self.pending_challenges.get(&challenge_id) {
             None => return Err(ChallengeError::ChallengeNotFound),
             Some(c) => {
                 // verify that we aren't passing bogus data
-                if c.answer != answer || c.account_id != account_id {
+                if c.answer != answer || c.account_id != account_id || c.secret != secret {
                     return Err(ChallengeError::IncorrectAnswer);
                 }
 

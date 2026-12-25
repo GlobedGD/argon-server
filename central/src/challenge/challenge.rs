@@ -39,35 +39,38 @@ pub struct ChallengeData {
     /// ID of the target bot account / uploaded level for submitting challenge result
     pub resource_id: i32,
     pub challenge_id: u32,
-    pub secret: u32,
+    #[serde(rename = "secret")]
+    pub challenge_value: u32,
+    #[serde(rename = "s_secret")]
+    pub secret: u64,
 }
 
 #[derive(Serialize)]
 pub struct CompletedChallengeData {}
 
 // random fun math
-fn solve_challenge(secret: u32) -> u32 {
-    let mut secret = secret as u64;
-    secret = secret.wrapping_mul(0x9e3779b97f4a7c15);
-    secret ^= secret >> 27;
-    secret = secret.wrapping_mul(0x9e3779b1);
-    secret ^= secret >> 31;
-    secret as u32
+fn solve_challenge(value: u32) -> u32 {
+    let mut value = value as u64;
+    value = value.wrapping_mul(0x9e3779b97f4a7c15);
+    value ^= value >> 27;
+    value = value.wrapping_mul(0x9e3779b1);
+    value ^= value >> 31;
+    value as u32
 }
 
-fn solve_challenge_legacy(secret: i32) -> i32 {
-    secret ^ 0x5F3759DF
+fn solve_challenge_legacy(value: i32) -> i32 {
+    value ^ 0x5F3759DF
 }
 
-/// Returns a pair (secret, answer) for an auth challenge
+/// Returns a pair (value, answer) for an auth challenge
 pub fn compute_challenge_pair() -> (u32, u32) {
-    let secret = rand::random();
-    let answer = solve_challenge(secret);
-    (secret, answer)
+    let value = rand::random();
+    let answer = solve_challenge(value);
+    (value, answer)
 }
 
 pub fn compute_challenge_pair_legacy() -> (u32, u32) {
-    let secret: i32 = rand::random();
-    let answer = solve_challenge_legacy(secret);
-    (secret as u32, answer as u32)
+    let value: i32 = rand::random();
+    let answer = solve_challenge_legacy(value);
+    (value as u32, answer as u32)
 }

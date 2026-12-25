@@ -53,7 +53,7 @@ pub async fn start(
         method: "profile_field".to_owned(),
         id: data.resource_id,
         challenge_id: data.challenge_id,
-        challenge: data.secret as i32,
+        challenge: data.challenge_value as i32,
         ident: controller.get_legacy_ident().unwrap().to_owned(),
     })))
 }
@@ -82,7 +82,7 @@ pub async fn poll(
     Json(data): Json<ChallengeVerifyData>,
 ) -> LegacyApiResult<Json<LegacyApiResponse<ChallengeVerifyResponse>>> {
     let answer = data.solution.parse::<i32>().unwrap_or(0) as u32;
-    let account_data = controller.poll_challenge(data.challenge_id, data.account_id, answer)?;
+    let account_data = controller.poll_challenge(data.challenge_id, data.account_id, answer, None)?;
 
     let response = match account_data {
         Some(data) => {

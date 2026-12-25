@@ -16,6 +16,8 @@ pub struct LoginData {
     account_id: i32,
     supported_challenges: Vec<ChallengeType>,
     requesting_mod: String,
+    #[serde(default)]
+    supports_secret: bool,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -45,7 +47,7 @@ pub async fn login(
     let _ = data.requesting_mod;
 
     let ctype = controller.pick_supported_challenge_type(&data.supported_challenges)?;
-    let data = controller.start_challenge(data.account_id, ctype, addr)?;
+    let data = controller.start_challenge(data.account_id, ctype, addr, data.supports_secret)?;
 
     Ok(Json(ChallengeResponse { challenge: data }))
 }
@@ -100,6 +102,7 @@ pub struct VerifyData {
     challenge_id: u32,
     account_id: i32,
     answer: u32,
+    secret: Option<u64>,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -127,7 +130,8 @@ pub async fn verify(
     State(user_manager): State<Arc<UserManager>>,
     Json(data): Json<VerifyData>,
 ) -> ApiResult<Json<VerifyResponse>> {
-    let account_data = controller.poll_challenge(data.challenge_id, data.account_id, data.answer)?;
+    let account_data =
+        controller.poll_challenge(data.challenge_id, data.account_id, data.answer, data.secret)?;
 
     let Some(account_data) = account_data else {
         // still not complete
